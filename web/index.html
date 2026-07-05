@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Right Stick</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Manjari:wght@400;700&display=swap');
+
+  :root {
+    --bg: #000000;
+    --surface: #1a1a1a;
+    --line: #c7c7c7;
+    --accent: #c73737;
+    --text: #f4f4f4;
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Manjari', sans-serif;
+    overflow: hidden;
+    overscroll-behavior: none;
+    -webkit-touch-callout: none;
+  }
+
+  #pad {
+    position: fixed;
+    inset: 0;
+    touch-action: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+  }
+
+  #status {
+    position: fixed;
+    top: max(16px, env(safe-area-inset-top));
+    left: 0;
+    right: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    font-size: 14px;
+    letter-spacing: 0.04em;
+    color: var(--line);
+    pointer-events: none;
+  }
+
+  #dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    transition: background 120ms ease;
+  }
+
+  #dot.connected { background: #6fae6f; }
+
+  .stick {
+    position: fixed;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 80ms ease;
+  }
+
+  .stick.active { opacity: 1; }
+
+  .base {
+    position: absolute;
+    width: 140px;
+    height: 140px;
+    margin-left: -70px;
+    margin-top: -70px;
+    border-radius: 50%;
+    border: 2px solid var(--line);
+    background: rgba(255, 255, 255, 0.04);
+  }
+
+  .knob {
+    position: absolute;
+    width: 64px;
+    height: 64px;
+    margin-left: -32px;
+    margin-top: -32px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 18px rgba(199, 55, 55, 0.55);
+  }
+</style>
+</head>
+<body>
+
+<div id="status"><span id="dot"></span><span id="statusText">connecting…</span></div>
+
+<div id="pad">
+  <div class="stick" id="stick">
+    <div class="base"></div>
+    <div class="knob" id="knob"></div>
+  </div>
+</div>
+
+<script>
+  const pad = document.getElementById('pad');
+  const stick = document.getElementById('stick');
+  const knob = document.getElementById('knob');
+  const dot = document.getElementById('dot');
+  const statusText = document.getElementById('statusText');
+
+  const MAX_RADIUS = 70; // px, matches .base half-width
+
+  let origin = null;     // {x, y} where the touch began
+  let activePointerId = null;
+  let pendingSend = null; // throttled via requestAnimationFrame
+
+  let ws = null;
+
+  function connect() {
+    ws = new WebSocket(`ws://${location.hostname}:8765`);
+
+    ws.onopen = () => {
+      dot.classList.add('connected');
+      statusText.textContent = 'connected';
+    };
+
+    ws.onclose = () => {
+      dot.classList.remove('connected');
+      statusText.textContent = 'reconnecting…';
+      setTimeout(connect, 1000);
+    };
+
+    ws.onerror = () => ws.close();
+  }
+  connect();
+
+  function send(x, y) {
+    if (pendingSend) return;
+    pendingSend = requestAnimationFrame(() => {
+      pendingSend = null;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ x, y }));
+      }
+    });
+  }
+
+  // Bypasses the requestAnimationFrame throttle above. Used on release,
+  // where a frame from the last drag movement may already be queued —
+  // without this, that queued frame would still hold the last dragged
+  // position, and this zero would get silently skipped by send()'s
+  // "already pending" guard.
+  function sendImmediate(x, y) {
+    if (pendingSend) {
+      cancelAnimationFrame(pendingSend);
+      pendingSend = null;
+    }
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ x, y }));
+    }
+  }
+
+  function showStickAt(x, y) {
+    stick.style.left = `${x}px`;
+    stick.style.top = `${y}px`;
+    stick.classList.add('active');
+    knob.style.transform = 'translate(0px, 0px)';
+  }
+
+  function updateKnob(dx, dy) {
+    const dist = Math.hypot(dx, dy);
+    const scale = dist > MAX_RADIUS ? MAX_RADIUS / dist : 1;
+    const cx = dx * scale;
+    const cy = dy * scale;
+    knob.style.transform = `translate(${cx}px, ${cy}px)`;
+
+    const nx = cx / MAX_RADIUS;
+    const ny = cy / MAX_RADIUS;
+    send(nx, ny);
+  }
+
+  function reset() {
+    stick.classList.remove('active');
+    origin = null;
+    activePointerId = null;
+    sendImmediate(0, 0);
+  }
+
+  pad.addEventListener('pointerdown', (ev) => {
+    if (activePointerId !== null) return; // single touch only
+    activePointerId = ev.pointerId;
+    origin = { x: ev.clientX, y: ev.clientY };
+    pad.setPointerCapture(ev.pointerId);
+    showStickAt(origin.x, origin.y);
+  });
+
+  pad.addEventListener('pointermove', (ev) => {
+    if (ev.pointerId !== activePointerId || !origin) return;
+    updateKnob(ev.clientX - origin.x, ev.clientY - origin.y);
+  });
+
+  function onPointerEnd(ev) {
+    if (ev.pointerId !== activePointerId) return;
+    reset();
+  }
+
+  pad.addEventListener('pointerup', onPointerEnd);
+  pad.addEventListener('pointercancel', onPointerEnd);
+  window.addEventListener('blur', () => { if (activePointerId !== null) reset(); });
+</script>
+</body>
+</html>

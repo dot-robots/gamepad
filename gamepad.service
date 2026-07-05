@@ -1,0 +1,15 @@
+[Unit]
+Description=Dot Robots Web Gamepad
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dot
+WorkingDirectory=/home/dot/.dot_utils/gp
+ExecStart=/home/dot/.dot_utils/gp/venv/bin/python3 /home/dot/.dot_utils/gp/server.py
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

@@ -1,2 +1,3 @@
-# dot-js
-Dot Robot Controller
+# Dot Gamepad
+Dot Robot Virtual Gamepad
+
