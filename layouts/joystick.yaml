@@ -1,0 +1,6 @@
+# One joystick: touch anywhere in its circle and the stick appears under
+# your finger. Programs read it with get_joystick_position().
+# (What each field means: forward.yaml.)
+title: Joystick
+controls:
+  - {type: joystick, x: 50, y: 50, size: 80}

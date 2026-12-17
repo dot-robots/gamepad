@@ -1,0 +1,8 @@
+# Forward and back for each side, like a tank: hold both ups to drive
+# straight, one up and one down to spin. (What each field means: forward.yaml.)
+title: Tank
+controls:
+  - {type: button, event: LEFT_FORWARD,   icon: up,   x: 22, y: 30, size: 35}
+  - {type: button, event: LEFT_BACKWARD,  icon: down, x: 22, y: 72, size: 35}
+  - {type: button, event: RIGHT_FORWARD,  icon: up,   x: 78, y: 30, size: 35}
+  - {type: button, event: RIGHT_BACKWARD, icon: down, x: 78, y: 72, size: 35}

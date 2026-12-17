@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Right Stick</title>
+<title>Gamepad</title>
 <style>
   @import url('https://fonts.googleapis.com/css2?family=Manjari:wght@400;700&display=swap');
 
@@ -31,16 +31,54 @@
     font-family: 'Manjari', sans-serif;
     overflow: hidden;
     overscroll-behavior: none;
+    touch-action: none;
     -webkit-touch-callout: none;
   }
 
-  #pad {
+  /* Each control's centre and size come from the layout (server.py, layouts/). */
+  .button, .joystick {
+    position: fixed;
+    transform: translate(-50%, -50%);
+    touch-action: none;
+  }
+
+  .button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 24%;
+    border: 2px solid var(--line);
+    background: var(--surface);
+    color: var(--line);
+    font-size: 18px;
+    letter-spacing: 0.04em;
+  }
+
+  .button.pressed {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--text);
+    box-shadow: 0 0 18px rgba(199, 55, 55, 0.55);
+  }
+
+  .button svg { width: 55%; height: 55%; fill: currentColor; }
+  .button.down svg { transform: rotate(180deg); }
+  .button.left svg { transform: rotate(-90deg); }
+  .button.right svg { transform: rotate(90deg); }
+
+  .joystick {
+    border-radius: 50%;
+    border: 2px dashed rgba(199, 199, 199, 0.25);
+  }
+
+  #error {
     position: fixed;
     inset: 0;
-    touch-action: none;
-    user-select: none;
-    -webkit-touch-callout: none;
-    -webkit-user-select: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    text-align: center;
   }
 
   #status {
@@ -104,30 +142,32 @@
 
 <div id="status"><span id="dot"></span><span id="statusText">connecting…</span></div>
 
-<div id="pad">
-  <div class="stick" id="stick">
-    <div class="base"></div>
-    <div class="knob" id="knob"></div>
-  </div>
+<div id="controls"></div>
+
+<div class="stick" id="stick">
+  <div class="base"></div>
+  <div class="knob" id="knob"></div>
 </div>
 
 <script>
-  const pad = document.getElementById('pad');
+  const controls = document.getElementById('controls');
   const stick = document.getElementById('stick');
   const knob = document.getElementById('knob');
   const dot = document.getElementById('dot');
   const statusText = document.getElementById('statusText');
 
   const MAX_RADIUS = 70; // px, matches .base half-width
+  const ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 9h-6v9H9v-9H3z"/></svg>';
 
-  let origin = null;     // {x, y} where the touch began
-  let activePointerId = null;
-  let pendingSend = null; // throttled via requestAnimationFrame
-
+  let pendingSend = null; // joystick moves, throttled via requestAnimationFrame
   let ws = null;
+  const releaseAll = []; // one function per control, run when the page loses focus
 
   function connect() {
-    ws = new WebSocket(`ws://${location.hostname}:8765`);
+    // Relative, so it works at http://<robot>/gamepad/ (nginx) and at http://<robot>:8085/
+    const url = new URL('ws', location.href);
+    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(url);
 
     ws.onopen = () => {
       dot.classList.add('connected');
@@ -142,80 +182,118 @@
 
     ws.onerror = () => ws.close();
   }
-  connect();
 
-  function send(x, y) {
+  function sendNow(message) {
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
+  }
+
+  function sendStick(x, y) {
     if (pendingSend) return;
     pendingSend = requestAnimationFrame(() => {
       pendingSend = null;
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ x, y }));
-      }
+      sendNow({ x, y });
     });
   }
 
   // Bypasses the requestAnimationFrame throttle above. Used on release,
   // where a frame from the last drag movement may already be queued —
   // without this, that queued frame would still hold the last dragged
-  // position, and this zero would get silently skipped by send()'s
+  // position, and this zero would get silently skipped by sendStick()'s
   // "already pending" guard.
-  function sendImmediate(x, y) {
+  function sendStickImmediate(x, y) {
     if (pendingSend) {
       cancelAnimationFrame(pendingSend);
       pendingSend = null;
     }
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ x, y }));
+    sendNow({ x, y });
+  }
+
+  function place(el, c) {
+    el.style.left = `${c.x}%`;
+    el.style.top = `${c.y}%`;
+    el.style.width = el.style.height = `${c.size}vmin`;
+    controls.appendChild(el);
+  }
+
+  // A button sends {event, pressed: true} when touched and {event, pressed: false}
+  // when let go. Each button follows its own finger, so several can be held at once.
+  function addButton(c) {
+    const el = document.createElement('div');
+    el.className = `button ${c.icon || ''}`;
+    el.setAttribute('role', 'button');
+    el.setAttribute('aria-label', c.event);
+    if (c.icon) el.innerHTML = ARROW; else el.textContent = c.event;
+    place(el, c);
+
+    const set = (pressed) => {
+      if (el.classList.contains('pressed') === pressed) return;
+      el.classList.toggle('pressed', pressed);
+      el.setAttribute('aria-pressed', pressed);
+      sendNow({ event: c.event, pressed });
+    };
+    el.addEventListener('pointerdown', (ev) => {
+      el.setPointerCapture(ev.pointerId);
+      set(true);
+    });
+    el.addEventListener('lostpointercapture', () => set(false)); // after pointerup and pointercancel too
+    releaseAll.push(() => set(false));
+  }
+
+  // Touch anywhere in the joystick's circle and the stick appears under that finger.
+  function addJoystick(c) {
+    const el = document.createElement('div');
+    el.className = 'joystick';
+    place(el, c);
+
+    let origin = null;     // {x, y} where the touch began
+    let activePointerId = null;
+
+    function reset() {
+      stick.classList.remove('active');
+      origin = null;
+      activePointerId = null;
+      sendStickImmediate(0, 0);
     }
+
+    el.addEventListener('pointerdown', (ev) => {
+      if (activePointerId !== null) return; // single touch only
+      activePointerId = ev.pointerId;
+      origin = { x: ev.clientX, y: ev.clientY };
+      el.setPointerCapture(ev.pointerId);
+      stick.style.left = `${origin.x}px`;
+      stick.style.top = `${origin.y}px`;
+      stick.classList.add('active');
+      knob.style.transform = 'translate(0px, 0px)';
+    });
+
+    el.addEventListener('pointermove', (ev) => {
+      if (ev.pointerId !== activePointerId) return;
+      const dx = ev.clientX - origin.x;
+      const dy = ev.clientY - origin.y;
+      const dist = Math.hypot(dx, dy);
+      const scale = dist > MAX_RADIUS ? MAX_RADIUS / dist : 1;
+      knob.style.transform = `translate(${dx * scale}px, ${dy * scale}px)`;
+      sendStick(dx * scale / MAX_RADIUS, dy * scale / MAX_RADIUS);
+    });
+
+    el.addEventListener('lostpointercapture', (ev) => {
+      if (ev.pointerId === activePointerId) reset();
+    });
+    releaseAll.push(() => { if (activePointerId !== null) reset(); });
   }
 
-  function showStickAt(x, y) {
-    stick.style.left = `${x}px`;
-    stick.style.top = `${y}px`;
-    stick.classList.add('active');
-    knob.style.transform = 'translate(0px, 0px)';
-  }
+  fetch('layout.json')
+    .then((response) => response.json())
+    .then((layout) => {
+      if (layout.title) document.title = layout.title;
+      for (const c of layout.controls) (c.type === 'button' ? addButton : addJoystick)(c);
+      connect();
+    })
+    .catch(() => {
+      document.body.insertAdjacentHTML('beforeend', '<p id="error">Couldn\'t load the gamepad layout. Is server.py running?</p>');
+    });
 
-  function updateKnob(dx, dy) {
-    const dist = Math.hypot(dx, dy);
-    const scale = dist > MAX_RADIUS ? MAX_RADIUS / dist : 1;
-    const cx = dx * scale;
-    const cy = dy * scale;
-    knob.style.transform = `translate(${cx}px, ${cy}px)`;
-
-    const nx = cx / MAX_RADIUS;
-    const ny = cy / MAX_RADIUS;
-    send(nx, ny);
-  }
-
-  function reset() {
-    stick.classList.remove('active');
-    origin = null;
-    activePointerId = null;
-    sendImmediate(0, 0);
-  }
-
-  pad.addEventListener('pointerdown', (ev) => {
-    if (activePointerId !== null) return; // single touch only
-    activePointerId = ev.pointerId;
-    origin = { x: ev.clientX, y: ev.clientY };
-    pad.setPointerCapture(ev.pointerId);
-    showStickAt(origin.x, origin.y);
-  });
-
-  pad.addEventListener('pointermove', (ev) => {
-    if (ev.pointerId !== activePointerId || !origin) return;
-    updateKnob(ev.clientX - origin.x, ev.clientY - origin.y);
-  });
-
-  function onPointerEnd(ev) {
-    if (ev.pointerId !== activePointerId) return;
-    reset();
-  }
-
-  pad.addEventListener('pointerup', onPointerEnd);
-  pad.addEventListener('pointercancel', onPointerEnd);
-  window.addEventListener('blur', () => { if (activePointerId !== null) reset(); });
+  window.addEventListener('blur', () => releaseAll.forEach((release) => release()));
 </script>
 </body>
 </html>

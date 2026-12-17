@@ -1,10 +1,11 @@
 """
 dot_gamepad.py
 
-This module makes it easy to read the position of the
-"Dot Gamepad" -- the virtual gamepad created by server.py.
+This module makes it easy to read the "Dot Gamepad" -- the virtual
+gamepad created by server.py: its buttons and its joystick, whichever
+the layout file (layouts/) gives it.
 
-Example of how to use this module:
+Example of how to use this module with a joystick:
 
     from dot_gamepad import Gamepad
 
@@ -13,6 +14,12 @@ Example of how to use this module:
     while True:
         horizontal_position, vertical_position = gamepad.get_joystick_position()
         print("horizontal:", horizontal_position, "vertical:", vertical_position)
+
+And with buttons, by the event names in the layout file:
+
+    while True:
+        if gamepad.is_pressed("LEFT_FORWARD"):
+            print("left forward is held down")
 
 Both horizontal_position and vertical_position are numbers between
 -1.0 and 1.0:
@@ -25,11 +32,16 @@ Both horizontal_position and vertical_position are numbers between
     down.
 """
 
+import json
 import threading
+import urllib.request
 
 from evdev import InputDevice, list_devices, ecodes
 
 DEVICE_NAME = "Dot Gamepad"
+
+# Where server.py runs. Its layout says which button is which.
+SERVER_URL = "http://127.0.0.1:8085"
 
 # This must match the STICK_MAX value in server.py -- it is the largest
 # number the gamepad can report before we convert it into the -1.0 to
@@ -73,7 +85,7 @@ class Gamepad:
     needing to wait for a new event to arrive.
     """
 
-    def __init__(self):
+    def __init__(self, server_url=SERVER_URL):
         device_path = find_dot_gamepad_device_path()
 
         if device_path is None:
@@ -82,6 +94,23 @@ class Gamepad:
                 "Please make sure server.py is running on this computer, "
                 "and that a phone has opened the gamepad webpage."
             )
+
+        # The layout tells us each button's event name: the device
+        # itself only knows them by number.
+        try:
+            with urllib.request.urlopen(server_url + "/layout.json", timeout=5) as response:
+                layout = json.load(response)
+        except OSError as error:
+            raise GamepadNotFoundError(
+                f"Found the 'Dot Gamepad' device, but couldn't ask server.py "
+                f"at {server_url} for its layout: {error}"
+            )
+        self._button_names = {
+            control["code"]: control["event"]
+            for control in layout["controls"]
+            if control["type"] == "button"
+        }
+        self._pressed_buttons = set()
 
         self._input_device = InputDevice(device_path)
 
@@ -112,6 +141,15 @@ class Gamepad:
             for event in self._input_device.read_loop():
                 if not self._should_keep_running:
                     break
+
+                if event.type == ecodes.EV_KEY and event.code in self._button_names:
+                    name = self._button_names[event.code]
+                    with self._position_lock:
+                        if event.value:
+                            self._pressed_buttons.add(name)
+                        else:
+                            self._pressed_buttons.discard(name)
+                    continue
 
                 if event.type != ecodes.EV_ABS:
                     continue
@@ -144,6 +182,21 @@ class Gamepad:
                 self._current_vertical_position,
             )
 
+    def is_pressed(self, event_name):
+        """
+        Return True while the button with this event name (from the
+        layout file, e.g. "LEFT_FORWARD") is held down.
+        """
+        if event_name not in self._button_names.values():
+            raise ValueError(f"The gamepad's layout has no button named {event_name!r}")
+        with self._position_lock:
+            return event_name in self._pressed_buttons
+
+    def get_pressed_buttons(self):
+        """Return the event names of every button held down right now, as a set."""
+        with self._position_lock:
+            return set(self._pressed_buttons)
+
     def close(self):
         """Stop listening for gamepad events."""
         self._should_keep_running = False
@@ -164,7 +217,8 @@ if __name__ == "__main__":
             )
             print(
                 f"horizontal: {horizontal_position:+.2f}   "
-                f"vertical: {vertical_position:+.2f}"
+                f"vertical: {vertical_position:+.2f}   "
+                f"pressed: {sorted(gamepad.get_pressed_buttons())}"
             )
             time.sleep(0.1)
     except KeyboardInterrupt:

@@ -1,0 +1,23 @@
+# Two forward buttons, one under each thumb: drive each side of the robot.
+#
+# Every control has:
+#   type   button or joystick
+#   x, y   where its centre sits, in % of the screen's width and height
+#   size   how big it is, in % of the screen's shorter side
+# A button also has:
+#   event  the name your program sees while it's held (unique per layout)
+#   icon   an arrow: up, down, left or right (leave it out to show the event name)
+title: Forward
+controls:
+  - type: button
+    event: LEFT_FORWARD
+    icon: up
+    x: 25
+    y: 50
+    size: 40
+  - type: button
+    event: RIGHT_FORWARD
+    icon: up
+    x: 75
+    y: 50
+    size: 40

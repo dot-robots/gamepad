@@ -1,0 +1,7 @@
+# Four arrow buttons in a cross. (What each field means: forward.yaml.)
+title: Arrows
+controls:
+  - {type: button, event: UP,    icon: up,    x: 50, y: 25, size: 28}
+  - {type: button, event: DOWN,  icon: down,  x: 50, y: 75, size: 28}
+  - {type: button, event: LEFT,  icon: left,  x: 30, y: 50, size: 28}
+  - {type: button, event: RIGHT, icon: right, x: 70, y: 50, size: 28}
