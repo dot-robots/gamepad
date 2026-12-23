@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import os
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -13,11 +15,12 @@ import server
 
 class FakeDevice:
     def __init__(self, layout):
-        self.joystick = any(c["type"] == "joystick" for c in layout["controls"])
         self.writes = []
+        self.closed = False
+        devices.append(self)
 
-    def capabilities(self):
-        return {e.EV_ABS: []} if self.joystick else {}
+    def close(self):
+        self.closed = True
 
     def write(self, *event):
         self.writes.append(event)
@@ -26,10 +29,13 @@ class FakeDevice:
         self.writes.append("syn")
 
 
-for path in Path("layouts").glob("*.yaml"):
+devices = []
+server.make_device = FakeDevice
+
+for path in Path("examples").glob("*.yaml"):
     server.load_layout(path)  # every example layout is valid
 
-forward = server.load_layout("layouts/forward.yaml")
+forward = server.load_layout("examples/forward.yaml")
 assert [c["code"] for c in forward["controls"]] == [e.BTN_TRIGGER_HAPPY1, e.BTN_TRIGGER_HAPPY2]
 
 bad = Path(__file__).parent / "bad-layout.yaml.tmp"
@@ -52,14 +58,15 @@ def get(port, path):
 
 async def check(layout_path, messages, expected):
     layout = server.load_layout(layout_path)
-    device = FakeDevice(layout)
-    async with server.gamepad_server(layout, device, "127.0.0.1", 0) as running:
+    async with server.gamepad_server(layout_path, "127.0.0.1", 0) as running:
+        device = devices[-1]
         port = running.sockets[0].getsockname()[1]
         content_type, page = await asyncio.to_thread(get, port, "/")
         assert content_type.startswith("text/html") and "<title>" in page
         content_type, body = await asyncio.to_thread(get, port, "/layout.json")
         assert content_type == "application/json" and json.loads(body) == layout
         async with connect(f"ws://127.0.0.1:{port}/ws") as ws:
+            assert json.loads(await ws.recv())["layout"] == layout
             for message in messages:
                 await ws.send(message)
             await asyncio.sleep(0.2)
@@ -68,10 +75,73 @@ async def check(layout_path, messages, expected):
         assert device.writes[-1] == "syn" and len(device.writes) > len(expected)  # released on disconnect
 
 
-asyncio.run(check("layouts/forward.yaml",
+asyncio.run(check("examples/forward.yaml",
                   ['{"event": "RIGHT_FORWARD", "pressed": true}', '{"event": "NOPE", "pressed": true}', "junk", '{"x": 1, "y": 0}'],
                   [(e.EV_KEY, e.BTN_TRIGGER_HAPPY2, 1), "syn"]))
-asyncio.run(check("layouts/joystick.yaml",
+asyncio.run(check("examples/joystick.yaml",
                   ['{"x": 2, "y": -0.5}', '{"event": "LEFT_FORWARD", "pressed": true}'],
                   [(e.EV_ABS, e.ABS_RX, 32767), (e.EV_ABS, e.ABS_RY, -16383), "syn"]))
+
+
+async def check_switching():
+    with tempfile.TemporaryDirectory() as folder:
+        os.environ["STATE_DIRECTORY"] = folder
+        layouts = Path(folder) / "layouts"
+        layouts.mkdir()
+        for name in ("forward.yaml", "joystick.yaml"):
+            (layouts / name).write_text((Path("examples") / name).read_text())
+        (layouts / "broken.yaml").write_text("SECRET: [")
+        (Path(folder) / "outside.yaml").write_text((layouts / "forward.yaml").read_text())
+        async with server.gamepad_server(layouts / "joystick.yaml", "127.0.0.1", 0) as running:
+            port = running.sockets[0].getsockname()[1]
+            url, old = f"ws://127.0.0.1:{port}/ws", devices[-1]
+            async with connect(url) as ws, connect(url) as other_phone:
+                files = ["broken.yaml", "forward.yaml", "joystick.yaml"]
+                for browser in (ws, other_phone):
+                    assert json.loads(await browser.recv())["current"] == str(layouts / "joystick.yaml")
+                for name in (f"{layouts}/broken.yaml", f"{layouts}/../outside.yaml", "~nobody-here/x.yaml", None):
+                    await ws.send(json.dumps({"layout": name}))
+                    error = json.loads(await ws.recv())["error"]
+                    assert "SECRET" not in error, error
+                assert devices[-1] is old and not old.closed
+                await ws.send(json.dumps({"layout": f"{layouts}/forward.yaml"}))
+                for browser in (ws, other_phone):  # both told, still connected
+                    news = json.loads(await asyncio.wait_for(browser.recv(), 5))
+                    assert news == {"layout": server.load_layout(layouts / "forward.yaml"), "current": str(layouts / "forward.yaml"),
+                                    "folders": [{"folder": str(layouts), "files": files}]}
+                assert old.closed and old.writes[-1] == "syn"  # centred, then gone
+                await ws.send('{"event": "RIGHT_FORWARD", "pressed": true}')
+                await asyncio.sleep(0.2)
+                assert (e.EV_KEY, e.BTN_TRIGGER_HAPPY2, 1) in devices[-1].writes
+                # Other folders
+                more = Path(folder) / "more"
+                more.mkdir()
+                (more / "tank.yaml").write_text(Path("examples/tank.yaml").read_text())
+                for wrong in ([], ["  "], [f"{folder}/nope"], "x", [1], ["~nobody-here/x"], ["a\0b"]):
+                    await ws.send(json.dumps({"folders": wrong}))
+                    assert "error" in json.loads(await ws.recv()), wrong
+                await ws.send(json.dumps({"folders": [f" {more}/ ", "", str(more), str(layouts)]}))
+                news = json.loads(await ws.recv())
+                assert news["folders"] == [{"folder": str(more), "files": ["tank.yaml"]}, {"folder": str(layouts), "files": files}]
+                assert news["current"] == str(layouts / "forward.yaml")
+                await ws.send(json.dumps({"layout": f"{more}/tank.yaml"}))
+                assert json.loads(await ws.recv())["layout"]["title"] == "Tank"
+                assert server.starting_layout(layouts / "joystick.yaml") == more / "tank.yaml"
+                await ws.send(json.dumps({"layout": f"{layouts}/forward.yaml"}))
+                await ws.recv()
+        server.save_settings(folders=[str(layouts)])
+        # The next start uses the picked one, or the default once that's gone
+        assert server.starting_layout(layouts / "joystick.yaml") == layouts / "forward.yaml"
+        (layouts / "forward.yaml").unlink()
+        assert server.starting_layout(layouts / "joystick.yaml") == layouts / "joystick.yaml"
+        # The default is broken: another one that works, or ours
+        (layouts / "joystick.yaml").write_text("controls: [")
+        (layouts / "tank.yaml").write_text(Path("examples/tank.yaml").read_text())
+        assert server.starting_layout(layouts / "joystick.yaml") == layouts / "tank.yaml"
+        (layouts / "tank.yaml").unlink()
+        assert server.starting_layout(layouts / "joystick.yaml") == server.HERE / "examples" / "joystick.yaml"
+
+
+assert server.short(server.full("gamepad/x/")) == server.short(server.full("~/gamepad/x")) == "~/gamepad/x"
+asyncio.run(check_switching())
 print("ok")

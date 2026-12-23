@@ -10,23 +10,31 @@ and write access to `/dev/uinput` (`99-dot-gamepad.rules` gives it to the `input
 
 ```sh
 python3 server.py                          # the joystick layout
-python3 server.py layouts/forward.yaml     # or any layout file
+python3 server.py examples/forward.yaml    # or any layout file
 python3 test_server.py                     # prints "ok"; a fake device, no uinput needed
 ```
 
 Then open `http://<this-device-ip>:8085/` on the phone. Options: `--port 8085`, `--host 127.0.0.1`.
 
 On a Dot robot it's already running: `http://<robot>/gamepad/`, behind the robot's sign-in
-(`dot-gamepad.service`, installed by dot-robots/os; it says how to pick another layout).
+(`dot-gamepad.service`, installed by dot-robots/os).
 
 ## Layouts
 
+Pick a layout with the menu at the top right of the page. Every open phone switches, programs using `dot_gamepad`
+follow along, and a Dot robot remembers the choice.
+
+The settings button at the top left says which folders the menu lists; add or change them there. A Dot robot starts
+with `~/gamepad/layouts`, in the home folder of the robot's first user, so you can edit layouts in VS Code. The ones
+below are in `~/gamepad/examples`: copy one to `layouts` to use it, or add that folder in the settings. Reload the
+page to see new files.
+
 | File | Controls | Event names |
 |------|----------|-------------|
-| `layouts/forward.yaml`  | an up arrow on the left and on the right | `LEFT_FORWARD`, `RIGHT_FORWARD` |
-| `layouts/tank.yaml`     | up and down on the left and on the right | `LEFT_FORWARD`, `LEFT_BACKWARD`, `RIGHT_FORWARD`, `RIGHT_BACKWARD` |
-| `layouts/arrows.yaml`   | up, down, left and right in a cross | `UP`, `DOWN`, `LEFT`, `RIGHT` |
-| `layouts/joystick.yaml` | one joystick | read with `get_joystick_position()` |
+| `examples/forward.yaml`  | an up arrow on the left and on the right | `LEFT_FORWARD`, `RIGHT_FORWARD` |
+| `examples/tank.yaml`     | up and down on the left and on the right | `LEFT_FORWARD`, `LEFT_BACKWARD`, `RIGHT_FORWARD`, `RIGHT_BACKWARD` |
+| `examples/arrows.yaml`   | up, down, left and right in a cross | `UP`, `DOWN`, `LEFT`, `RIGHT` |
+| `examples/joystick.yaml` | one joystick | read with `get_joystick_position()` |
 
 ```yaml
 title: Forward            # the browser tab's title
@@ -40,8 +48,8 @@ controls:
 ```
 
 Several buttons can be held at once (one per finger). When the phone disconnects, every button
-is let go and the joystick centred. The server reads the layout when it starts: restart it after
-editing.
+is let go and the joystick centred. The server reads a layout when it's picked or the server starts:
+after editing the one in use, pick another and then pick it again, or restart the server.
 
 ## Read it from a program
 
@@ -56,4 +64,5 @@ gamepad.get_joystick_position()      # (horizontal, vertical), each -1.0 to 1.0
 
 `Gamepad()` asks the server (`http://127.0.0.1:8085`, or `Gamepad("http://...")`) for the layout,
 to know which button is which: on the device they are keys `BTN_TRIGGER_HAPPY1`, `2`, ... in layout
-order, and the joystick is the `ABS_RX` and `ABS_RY` axes. See `examples/`.
+order, and the joystick is the `ABS_RX` and `ABS_RY` axes. `examples/read_gamepad.py` shows it all
+(from a clone: `PYTHONPATH=. python3 examples/read_gamepad.py`).

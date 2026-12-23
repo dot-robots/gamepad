@@ -1,24 +1,22 @@
 # systemd unit for the Dot Gamepad on a Dot robot (dot-robots/os puts this repo in /opt/dot/gamepad).
 # nginx serves it at http://<robot>/gamepad/, behind the robot's sign-in (dot-robots/setup's dot-home.conf).
 #
-# Another layout, e.g. the tank one, or your own file:
-#   sudo systemctl edit dot-gamepad
-#     [Service]
-#     ExecStart=
-#     ExecStart=/usr/bin/python3 /opt/dot/gamepad/server.py --host 127.0.0.1 /opt/dot/gamepad/layouts/tank.yaml
-#   sudo systemctl restart dot-gamepad
+# Its layouts are in the robot user's home folder, ~/gamepad/layouts (start.sh). Pick one, or other
+# folders, on the page.
 
 [Unit]
 Description=Dot Gamepad (http://<robot>/gamepad/ through nginx)
 
 [Service]
 Type=simple
-# No user of its own to look after: /dev/uinput is the input group's (99-dot-gamepad.rules)
-DynamicUser=yes
-SupplementaryGroups=input
-ExecStart=/usr/bin/python3 /opt/dot/gamepad/server.py --host 127.0.0.1 /opt/dot/gamepad/layouts/joystick.yaml
+# start.sh becomes the robot's user, who may use /dev/uinput (the input group, 99-dot-gamepad.rules)
+ExecStart=/bin/bash /opt/dot/gamepad/start.sh
+NoNewPrivileges=yes
+ProtectSystem=full
+PrivateTmp=yes
 Restart=on-failure
-RestartSec=2
+# Not sooner: the portal ends a user's programs and then renames them, which fails while one runs
+RestartSec=5
 
 [Install]
 WantedBy=multi-user.target

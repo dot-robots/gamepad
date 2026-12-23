@@ -3,7 +3,7 @@ dot_gamepad.py
 
 This module makes it easy to read the "Dot Gamepad" -- the virtual
 gamepad created by server.py: its buttons and its joystick, whichever
-the layout file (layouts/) gives it.
+the layout file (examples/) gives it.
 
 Example of how to use this module with a joystick:
 
@@ -34,6 +34,7 @@ Both horizontal_position and vertical_position are numbers between
 
 import json
 import threading
+import time
 import urllib.request
 
 from evdev import InputDevice, list_devices, ecodes
@@ -86,33 +87,14 @@ class Gamepad:
     """
 
     def __init__(self, server_url=SERVER_URL):
-        device_path = find_dot_gamepad_device_path()
+        self._server_url = server_url
 
-        if device_path is None:
-            raise GamepadNotFoundError(
-                "Could not find the 'Dot Gamepad' device. "
-                "Please make sure server.py is running on this computer, "
-                "and that a phone has opened the gamepad webpage."
-            )
-
-        # The layout tells us each button's event name: the device
-        # itself only knows them by number.
-        try:
-            with urllib.request.urlopen(server_url + "/layout.json", timeout=5) as response:
-                layout = json.load(response)
-        except OSError as error:
-            raise GamepadNotFoundError(
-                f"Found the 'Dot Gamepad' device, but couldn't ask server.py "
-                f"at {server_url} for its layout: {error}"
-            )
-        self._button_names = {
-            control["code"]: control["event"]
-            for control in layout["controls"]
-            if control["type"] == "button"
-        }
+        # The event name of each button in the layout, by its number.
+        self._button_names = {}
+        # Every name seen so far. When another layout is picked on the
+        # page, the old layout's buttons just count as not pressed.
+        self._known_events = set()
         self._pressed_buttons = set()
-
-        self._input_device = InputDevice(device_path)
 
         # These are the most recently received gamepad positions.
         # They start at 0.0 (centered) until the first event arrives.
@@ -123,12 +105,44 @@ class Gamepad:
         # reading and writing these numbers at the exact same time.
         self._position_lock = threading.Lock()
 
+        self._connect()
+
         self._should_keep_running = True
         self._background_thread = threading.Thread(
             target=self._listen_for_gamepad_events,
             daemon=True,
         )
         self._background_thread.start()
+
+    def _connect(self):
+        """Open the gamepad's device and ask server.py for its layout."""
+        device_path = find_dot_gamepad_device_path()
+
+        if device_path is None:
+            raise GamepadNotFoundError(
+                "Could not find the 'Dot Gamepad' device. "
+                "Please make sure server.py is running on this computer, "
+                "and that a phone has opened the gamepad webpage."
+            )
+        input_device = InputDevice(device_path)
+
+        # The layout tells us each button's event name: the device
+        # itself only knows them by number.
+        try:
+            with urllib.request.urlopen(self._server_url + "/layout.json", timeout=5) as response:
+                layout = json.load(response)
+        except OSError as error:
+            raise GamepadNotFoundError(
+                f"Found the 'Dot Gamepad' device, but couldn't ask server.py "
+                f"at {self._server_url} for its layout: {error}"
+            )
+        self._button_names = {
+            control["code"]: control["event"]
+            for control in layout["controls"]
+            if control["type"] == "button"
+        }
+        self._known_events.update(self._button_names.values())
+        self._input_device = input_device
 
     def _listen_for_gamepad_events(self):
         """
@@ -137,37 +151,52 @@ class Gamepad:
         remembered position so that get_joystick_position() can return
         it instantly.
         """
-        try:
-            for event in self._input_device.read_loop():
-                if not self._should_keep_running:
+        while self._should_keep_running:
+            try:
+                self._read_events()
+            except OSError:
+                # The device disappeared: another layout was picked on
+                # the page, or server.py was stopped.
+                pass
+
+            # Let go of everything, so a robot doesn't keep driving.
+            with self._position_lock:
+                self._pressed_buttons.clear()
+                self._current_horizontal_position = 0.0
+                self._current_vertical_position = 0.0
+
+            while self._should_keep_running:
+                try:
+                    self._connect()
                     break
+                except (GamepadNotFoundError, OSError, ValueError):
+                    time.sleep(0.5)  # not back yet
 
-                if event.type == ecodes.EV_KEY and event.code in self._button_names:
-                    name = self._button_names[event.code]
-                    with self._position_lock:
-                        if event.value:
-                            self._pressed_buttons.add(name)
-                        else:
-                            self._pressed_buttons.discard(name)
-                    continue
+    def _read_events(self):
+        """Remember each event, until close() or until the device disappears (OSError)."""
+        for event in self._input_device.read_loop():
+            if not self._should_keep_running:
+                break
 
-                if event.type != ecodes.EV_ABS:
-                    continue
-
-                normalized_value = (
-                    event.value / LARGEST_RAW_GAMEPAD_VALUE
-                )
-
+            if event.type == ecodes.EV_KEY and event.code in self._button_names:
+                name = self._button_names[event.code]
                 with self._position_lock:
-                    if event.code == ecodes.ABS_RX:
-                        self._current_horizontal_position = normalized_value
-                    elif event.code == ecodes.ABS_RY:
-                        self._current_vertical_position = normalized_value
+                    if event.value:
+                        self._pressed_buttons.add(name)
+                    else:
+                        self._pressed_buttons.discard(name)
+                continue
 
-        except OSError:
-            # This happens if the device disappears, for example if
-            # server.py is stopped while this program is still running.
-            pass
+            if event.type != ecodes.EV_ABS:
+                continue
+
+            normalized_value = event.value / LARGEST_RAW_GAMEPAD_VALUE
+
+            with self._position_lock:
+                if event.code == ecodes.ABS_RX:
+                    self._current_horizontal_position = normalized_value
+                elif event.code == ecodes.ABS_RY:
+                    self._current_vertical_position = normalized_value
 
     def get_joystick_position(self):
         """
@@ -187,7 +216,7 @@ class Gamepad:
         Return True while the button with this event name (from the
         layout file, e.g. "LEFT_FORWARD") is held down.
         """
-        if event_name not in self._button_names.values():
+        if event_name not in self._known_events:
             raise ValueError(f"The gamepad's layout has no button named {event_name!r}")
         with self._position_lock:
             return event_name in self._pressed_buttons
@@ -203,8 +232,6 @@ class Gamepad:
 
 
 if __name__ == "__main__":
-    import time
-
     print("Looking for the Dot Gamepad...")
     gamepad = Gamepad()
     print("Found it! Move the gamepad on your phone.")

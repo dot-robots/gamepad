@@ -52,7 +52,7 @@
     -webkit-touch-callout: none;
   }
 
-  /* Each control's centre and size come from the layout (server.py, layouts/). */
+  /* Each control's centre and size come from the layout (server.py, examples/). */
   .button, .joystick {
     position: fixed;
     transform: translate(-50%, -50%);
@@ -88,16 +88,6 @@
     border: 2px dashed color-mix(in srgb, var(--line) 35%, transparent);
   }
 
-  #error {
-    position: fixed;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 24px;
-    text-align: center;
-  }
-
   #status {
     position: fixed;
     top: max(16px, env(safe-area-inset-top));
@@ -122,6 +112,65 @@
   }
 
   #dot.connected { background: #6fae6f; }
+
+  #layout {
+    position: fixed;
+    z-index: 1;
+    top: max(8px, env(safe-area-inset-top));
+    right: max(8px, env(safe-area-inset-right));
+    height: 44px;
+    max-width: 30vw;
+    padding: 0 10px;
+    border: 2px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 16px;
+    touch-action: manipulation;
+  }
+
+  #settingsButton {
+    position: fixed;
+    z-index: 1;
+    top: max(8px, env(safe-area-inset-top));
+    left: max(8px, env(safe-area-inset-left));
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    touch-action: manipulation;
+  }
+
+  #settingsButton, #settings button, #settings input {
+    border: 2px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 16px;
+  }
+
+  #settings {
+    width: min(480px, calc(100vw - 24px));
+    max-height: calc(100dvh - 24px);
+    overflow: auto;
+    touch-action: auto;
+    border: 2px solid var(--line);
+    border-radius: 16px;
+    background: var(--bg);
+    color: var(--text);
+  }
+
+  #settings::backdrop { background: rgba(0, 0, 0, 0.5); }
+  #settings h2 { margin: 0; font-size: 20px; }
+  #settings p { margin: 4px 0 12px; }
+  #settings button { min-width: 44px; height: 44px; padding: 0 14px; }
+  #settings button[type="submit"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #settings input { flex: 1; min-width: 0; height: 44px; padding: 0 10px; -webkit-user-select: text; user-select: text; }
+  .row { display: flex; gap: 8px; margin-bottom: 8px; }
+  .row.end { justify-content: flex-end; margin: 16px 0 0; }
 
   .stick {
     position: fixed;
@@ -159,6 +208,25 @@
 
 <div id="status"><span id="dot"></span><span id="statusText">connecting…</span></div>
 
+<select id="layout" aria-label="Gamepad layout" title="Gamepad layout" hidden></select>
+
+<button id="settingsButton" type="button" aria-label="Settings" title="Settings">
+  <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h9M19 6h1M4 12h1M11 12h9M4 18h9M19 18h1"/><circle cx="16" cy="6" r="3"/><circle cx="8" cy="12" r="3"/><circle cx="16" cy="18" r="3"/></svg>
+</button>
+
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <form>
+    <h2 id="settingsTitle">Layout folders</h2>
+    <p>Where to look for layouts on this device, such as ~/gamepad/examples</p>
+    <div id="folders"></div>
+    <button type="button" id="addFolder">Add a folder</button>
+    <div class="row end">
+      <button type="button" id="cancel">Cancel</button>
+      <button type="submit">Save</button>
+    </div>
+  </form>
+</dialog>
+
 <div id="controls"></div>
 
 <div class="stick" id="stick">
@@ -172,12 +240,19 @@
   const knob = document.getElementById('knob');
   const dot = document.getElementById('dot');
   const statusText = document.getElementById('statusText');
+  const picker = document.getElementById('layout');
+  const settings = document.getElementById('settings');
+  const folderRows = document.getElementById('folders');
 
   const MAX_RADIUS = 70; // px, matches .base half-width
   const ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 9h-6v9H9v-9H3z"/></svg>';
 
   let pendingSend = null; // joystick moves, throttled via requestAnimationFrame
   let ws = null;
+  let shownLayout = ''; // the layout on the page, as JSON
+  let currentFile = '';
+  let layoutFolders = [];
+  let saving = false; // the settings wait for the robot's answer
   const releaseAll = []; // one function per control, run when the page loses focus
 
   function connect() {
@@ -191,6 +266,31 @@
       statusText.textContent = 'connected';
     };
 
+    // The layout: on connecting, and when another one is picked here or on another phone
+    ws.onmessage = (message) => {
+      const { error, layout, current, folders } = JSON.parse(message.data);
+      if (error) {
+        saving = false;
+        alert(error);
+        picker.value = currentFile;
+        return;
+      }
+      currentFile = current;
+      layoutFolders = folders.map(({ folder }) => folder);
+      if (saving) settings.close();
+      saving = false;
+      const option = (path) => new Option(path.split('/').pop().replace(/\.ya?ml$/, ''), path, false, path === current);
+      picker.replaceChildren(...folders.map(({ folder, files }) => {
+        const group = document.createElement('optgroup');
+        group.label = files.length ? folder : `${folder} (no layouts)`;
+        group.append(...files.map((file) => option(`${folder}/${file}`)));
+        return group;
+      }));
+      if (picker.value !== current) picker.prepend(option(current)); // in use, but not in these folders (any more)
+      picker.hidden = false;
+      draw(layout);
+    };
+
     ws.onclose = () => {
       dot.classList.remove('connected');
       statusText.textContent = 'reconnecting…';
@@ -199,6 +299,33 @@
 
     ws.onerror = () => ws.close();
   }
+
+  picker.addEventListener('change', () => sendNow({ layout: picker.value }));
+
+  function addFolderRow(folder) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.innerHTML = '<input aria-label="Folder" placeholder="~/gamepad/layouts" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"><button type="button" aria-label="Remove this folder">✕</button>';
+    row.querySelector('input').value = folder;
+    row.querySelector('button').onclick = () => row.remove();
+    folderRows.appendChild(row);
+    return row.querySelector('input');
+  }
+  document.getElementById('settingsButton').addEventListener('click', () => {
+    releaseAll.forEach((release) => release());
+    saving = false;
+    folderRows.replaceChildren();
+    layoutFolders.forEach(addFolderRow);
+    settings.showModal();
+  });
+  document.getElementById('addFolder').addEventListener('click', () => addFolderRow('').focus());
+  document.getElementById('cancel').addEventListener('click', () => settings.close());
+  settings.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    if (ws.readyState !== WebSocket.OPEN) return alert("The robot isn't connected right now.");
+    saving = true;
+    sendNow({ folders: [...folderRows.querySelectorAll('input')].map((input) => input.value) });
+  });
 
   function sendNow(message) {
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
@@ -299,16 +426,17 @@
     releaseAll.push(() => { if (activePointerId !== null) reset(); });
   }
 
-  fetch('layout.json')
-    .then((response) => response.json())
-    .then((layout) => {
-      if (layout.title) document.title = layout.title;
-      for (const c of layout.controls) (c.type === 'button' ? addButton : addJoystick)(c);
-      connect();
-    })
-    .catch(() => {
-      document.body.insertAdjacentHTML('beforeend', '<p id="error">Couldn\'t load the gamepad layout. Is server.py running?</p>');
-    });
+  function draw(layout) {
+    const text = JSON.stringify(layout);
+    if (text === shownLayout) return; // only reconnected: keep what's held
+    shownLayout = text;
+    releaseAll.splice(0).forEach((release) => release());
+    controls.replaceChildren();
+    document.title = layout.title || 'Gamepad';
+    for (const c of layout.controls) (c.type === 'button' ? addButton : addJoystick)(c);
+  }
+
+  connect();
 
   window.addEventListener('blur', () => releaseAll.forEach((release) => release()));
 </script>
