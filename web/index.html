@@ -4,15 +4,32 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Gamepad</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><circle cx='5' cy='5' r='5' fill='%23c73737'/></svg>">
+<script>
+  // Light, or dark when that was picked in any Dot tool on the same address (the portal, viewer...): they share localStorage 'theme'
+  const applyTheme = () => { try { document.documentElement.dataset.theme = localStorage.getItem('theme') === 'dark' ? 'dark' : 'light'; } catch {} };
+  applyTheme();
+  addEventListener('storage', applyTheme);  // changed in another tab
+  addEventListener('pageshow', applyTheme);  // changed on another page, then Back
+</script>
 <style>
   @import url('https://fonts.googleapis.com/css2?family=Manjari:wght@400;700&display=swap');
 
   :root {
+    --bg: #ffffff;
+    --surface: #f4f2f1;
+    --line: #5c5654;
+    --accent: #c73737;
+    --text: #3a3635;
+    color-scheme: light;
+  }
+
+  :root[data-theme="dark"] {
     --bg: #000000;
     --surface: #1a1a1a;
     --line: #c7c7c7;
-    --accent: #c73737;
     --text: #f4f4f4;
+    color-scheme: dark;
   }
 
   * {
@@ -57,7 +74,7 @@
   .button.pressed {
     background: var(--accent);
     border-color: var(--accent);
-    color: var(--text);
+    color: #fff;
     box-shadow: 0 0 18px rgba(199, 55, 55, 0.55);
   }
 
@@ -68,7 +85,7 @@
 
   .joystick {
     border-radius: 50%;
-    border: 2px dashed rgba(199, 199, 199, 0.25);
+    border: 2px dashed color-mix(in srgb, var(--line) 35%, transparent);
   }
 
   #error {
@@ -123,7 +140,7 @@
     margin-top: -70px;
     border-radius: 50%;
     border: 2px solid var(--line);
-    background: rgba(255, 255, 255, 0.04);
+    background: color-mix(in srgb, var(--line) 6%, transparent);
   }
 
   .knob {
