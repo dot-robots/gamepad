@@ -109,7 +109,7 @@ async def check_switching():
                     news = json.loads(await asyncio.wait_for(browser.recv(), 5))
                     assert news == {"layout": server.load_layout(layouts / "forward.yaml"), "current": str(layouts / "forward.yaml"),
                                     "folders": [{"folder": str(layouts), "files": files}]}
-                assert old.closed and old.writes[-1] == "syn"  # centred, then gone
+                assert old.closed and old.writes[-1] == "syn"  # centered, then gone
                 await ws.send('{"event": "RIGHT_FORWARD", "pressed": true}')
                 await asyncio.sleep(0.2)
                 assert (e.EV_KEY, e.BTN_TRIGGER_HAPPY2, 1) in devices[-1].writes

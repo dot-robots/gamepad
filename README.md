@@ -42,13 +42,13 @@ controls:
   - type: button          # button or joystick (at most one joystick)
     event: LEFT_FORWARD   # buttons: the name your program sees, unique per layout
     icon: up              # buttons: an arrow, up/down/left/right (leave out to show the event name)
-    x: 25                 # centre, % of the screen's width
-    y: 50                 # centre, % of the screen's height
+    x: 25                 # center, % of the screen's width
+    y: 50                 # center, % of the screen's height
     size: 40              # % of the screen's shorter side
 ```
 
 Several buttons can be held at once (one per finger). When the phone disconnects, every button
-is let go and the joystick centred. The server reads a layout when it's picked or the server starts:
+is let go and the joystick centered. The server reads a layout when it's picked or the server starts:
 after editing the one in use, pick another and then pick it again, or restart the server.
 
 ## Read it from a program

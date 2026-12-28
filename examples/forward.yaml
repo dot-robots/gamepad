@@ -2,7 +2,7 @@
 #
 # Every control has:
 #   type   button or joystick
-#   x, y   where its centre sits, in % of the screen's width and height
+#   x, y   where its center sits, in % of the screen's width and height
 #   size   how big it is, in % of the screen's shorter side
 # A button also has:
 #   event  the name your program sees while it's held (unique per layout)
