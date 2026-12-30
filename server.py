@@ -20,6 +20,7 @@ Page, layout and WebSocket share one port, so it works behind a reverse
 proxy at any path (e.g. http://<robot>/gamepad/ on a Dot robot):
     /             the page
     /layout.json  the layout, with each button's key code
+    /program      a dot_gamepad.Gamepad says, every second, that a program is reading the gamepad
     /ws           the WebSocket: sends the page its layout, and the folders with the files it can
                   switch to, now and whenever one of those is changed on a page
 
@@ -164,14 +165,30 @@ async def gamepad_server(layout_path, host, port):
         folders = check_folders(typed)
         save_settings(folders=folders)
 
+    program_seen = -PROGRAM_GONE  # the loop's clock when a Gamepad() last said hello
+    program = False  # whether the pages show "connected"
+
+    async def watch_program():
+        nonlocal program
+        while True:
+            now = asyncio.get_running_loop().time() - program_seen < PROGRAM_GONE
+            if now != program:
+                program = now
+                broadcast(server.connections, json.dumps({"program": program}))
+            await asyncio.sleep(0.5)
+
     def for_page():
-        return json.dumps({"layout": layout, "current": current,
+        return json.dumps({"layout": layout, "current": current, "program": program,
                            "folders": [{"folder": f, "files": layout_files(f)} for f in folders]})
 
     def process_request(connection, request):
         path = request.path.split("?")[0]
         if path == "/ws":
             return None  # carry on with the WebSocket handshake
+        if path == "/program":
+            nonlocal program_seen
+            program_seen = asyncio.get_running_loop().time()
+            return connection.respond(HTTPStatus.NO_CONTENT, "")
         if path in ("/", "/index.html"):
             body, content_type = page, "text/html; charset=utf-8"
         elif path == "/layout.json":
@@ -223,10 +240,17 @@ async def gamepad_server(layout_path, host, port):
 
     try:
         async with serve(handle_browser_connection, host, port, process_request=process_request) as server:
-            yield server
+            watcher = asyncio.create_task(watch_program())
+            try:
+                yield server
+            finally:
+                watcher.cancel()
     finally:
         center_joystick(device, layout)
         device.close()
+
+
+PROGRAM_GONE = 3  # seconds without a hello before the page stops showing "connected"
 
 
 def full(text):

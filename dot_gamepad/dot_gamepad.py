@@ -114,6 +114,9 @@ class Gamepad:
         )
         self._background_thread.start()
 
+        # Tells server.py, every second, that a program is reading the gamepad: the page shows "connected" only then.
+        threading.Thread(target=self._say_hello, daemon=True).start()
+
     def _connect(self):
         """Open the gamepad's device and ask server.py for its layout."""
         device_path = find_dot_gamepad_device_path()
@@ -143,6 +146,14 @@ class Gamepad:
         }
         self._known_events.update(self._button_names.values())
         self._input_device = input_device
+
+    def _say_hello(self):
+        while self._should_keep_running:
+            try:
+                urllib.request.urlopen(self._server_url + "/program", timeout=2).close()
+            except OSError:
+                pass  # server.py is restarting: the next second tries again
+            time.sleep(1)
 
     def _listen_for_gamepad_events(self):
         """

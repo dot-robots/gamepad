@@ -62,6 +62,9 @@ gamepad.get_pressed_buttons()        # e.g. {"LEFT_FORWARD", "RIGHT_FORWARD"}
 gamepad.get_joystick_position()      # (horizontal, vertical), each -1.0 to 1.0
 ```
 
+The page says **connected** only while a program has a `Gamepad()`: it tells the server so every second
+(until `close()`), and the page goes back to "waiting for a program" 3 seconds after it stops.
+
 `Gamepad()` asks the server (`http://127.0.0.1:8085`, or `Gamepad("http://...")`) for the layout,
 to know which button is which: on the device they are keys `BTN_TRIGGER_HAPPY1`, `2`, ... in layout
 order, and the joystick is the `ABS_RX` and `ABS_RY` axes. `examples/read_gamepad.py` shows it all

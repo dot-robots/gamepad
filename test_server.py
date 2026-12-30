@@ -66,7 +66,10 @@ async def check(layout_path, messages, expected):
         content_type, body = await asyncio.to_thread(get, port, "/layout.json")
         assert content_type == "application/json" and json.loads(body) == layout
         async with connect(f"ws://127.0.0.1:{port}/ws") as ws:
-            assert json.loads(await ws.recv())["layout"] == layout
+            first = json.loads(await ws.recv())
+            assert first["layout"] == layout and first["program"] is False  # no Gamepad() yet: not "connected"
+            await asyncio.to_thread(urllib.request.urlopen, f"http://127.0.0.1:{port}/program")
+            assert json.loads(await asyncio.wait_for(ws.recv(), 2)) == {"program": True}
             for message in messages:
                 await ws.send(message)
             await asyncio.sleep(0.2)
@@ -108,7 +111,7 @@ async def check_switching():
                 for browser in (ws, other_phone):  # both told, still connected
                     news = json.loads(await asyncio.wait_for(browser.recv(), 5))
                     assert news == {"layout": server.load_layout(layouts / "forward.yaml"), "current": str(layouts / "forward.yaml"),
-                                    "folders": [{"folder": str(layouts), "files": files}]}
+                                    "folders": [{"folder": str(layouts), "files": files}], "program": False}
                 assert old.closed and old.writes[-1] == "syn"  # centered, then gone
                 await ws.send('{"event": "RIGHT_FORWARD", "pressed": true}')
                 await asyncio.sleep(0.2)

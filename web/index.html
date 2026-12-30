@@ -255,20 +255,25 @@
   let saving = false; // the settings wait for the robot's answer
   const releaseAll = []; // one function per control, run when the page loses focus
 
+  // "connected" only while a program has made a Gamepad() (dot_gamepad), not just this page and the robot
+  function showProgram(on) {
+    dot.classList.toggle('connected', on);
+    statusText.textContent = on ? 'connected' : 'waiting for a program';
+  }
+
   function connect() {
     // Relative, so it works at http://<robot>/gamepad/ (nginx) and at http://<robot>:8085/
     const url = new URL('ws', location.href);
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     ws = new WebSocket(url);
 
-    ws.onopen = () => {
-      dot.classList.add('connected');
-      statusText.textContent = 'connected';
-    };
+    ws.onopen = () => showProgram(false);
 
     // The layout: on connecting, and when another one is picked here or on another phone
     ws.onmessage = (message) => {
-      const { error, layout, current, folders } = JSON.parse(message.data);
+      const { error, layout, current, folders, program } = JSON.parse(message.data);
+      if (program !== undefined) showProgram(program);
+      if (!layout && !error) return; // only the program's news
       if (error) {
         saving = false;
         alert(error);
