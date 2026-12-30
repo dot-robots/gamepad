@@ -41,7 +41,11 @@ assert [c["code"] for c in forward["controls"]] == [e.BTN_TRIGGER_HAPPY1, e.BTN_
 bad = Path(__file__).parent / "bad-layout.yaml.tmp"
 for text in ("controls: []", "controls: [{type: button, x: 1, y: 1, size: 1}]",
              "controls: [{type: button, event: A, icon: sideways, x: 1, y: 1, size: 1}]",
-             "controls: [{type: button, event: A, x: 1, y: 1, size: 1}, {type: button, event: A, x: 1, y: 1, size: 1}]"):
+             "controls: [{type: button, event: A, x: 1, y: 1, size: 1}, {type: button, event: A, x: 1, y: 1, size: 1}]",
+             "controls: [{type: joystick, x: 1, y: 1, size: 1}, {type: joystick, x: 1, y: 1, size: 1}]",
+             "controls: [{type: joystick, stick: middle, x: 1, y: 1, size: 1}]",
+             "controls: [{type: joystick, show: upside, x: 1, y: 1, size: 1}]",
+             "controls: [{type: joystick, landscape: {x: wide}, x: 1, y: 1, size: 1}]"):
     bad.write_text(text)
     try:
         server.load_layout(bad)
@@ -81,6 +85,11 @@ async def check(layout_path, messages, expected):
 asyncio.run(check("examples/forward.yaml",
                   ['{"event": "RIGHT_FORWARD", "pressed": true}', '{"event": "NOPE", "pressed": true}', "junk", '{"x": 1, "y": 0}'],
                   [(e.EV_KEY, e.BTN_TRIGGER_HAPPY2, 1), "syn"]))
+layout = server.load_layout("examples/two_sticks.yaml")
+assert [c["stick"] for c in layout["controls"]] == ["right", "left"] and server.load_layout("examples/joystick.yaml")["controls"][0]["stick"] == "right"
+asyncio.run(check("examples/two_sticks.yaml",
+                  ['{"x": 1, "y": 0, "stick": "left"}', '{"x": -1, "y": 0}', '{"x": 1, "y": 0, "stick": "nope"}'],
+                  [(e.EV_ABS, e.ABS_X, 32767), (e.EV_ABS, e.ABS_Y, 0), "syn", (e.EV_ABS, e.ABS_RX, -32767), (e.EV_ABS, e.ABS_RY, 0), "syn"]))
 asyncio.run(check("examples/joystick.yaml",
                   ['{"x": 2, "y": -0.5}', '{"event": "LEFT_FORWARD", "pressed": true}'],
                   [(e.EV_ABS, e.ABS_RX, 32767), (e.EV_ABS, e.ABS_RY, -16383), "syn"]))

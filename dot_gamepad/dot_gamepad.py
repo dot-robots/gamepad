@@ -49,6 +49,14 @@ SERVER_URL = "http://127.0.0.1:8085"
 # 1.0 range described above.
 LARGEST_RAW_GAMEPAD_VALUE = 32767
 
+# Which joystick, and which of its two numbers, each axis is. This must
+# match STICK_AXES in server.py. "right" is the one a layout has unless
+# it says otherwise.
+STICK_OF_AXIS = {
+    ecodes.ABS_RX: ("right", 0), ecodes.ABS_RY: ("right", 1),
+    ecodes.ABS_X: ("left", 0), ecodes.ABS_Y: ("left", 1),
+}
+
 
 def find_dot_gamepad_device_path():
     """
@@ -98,8 +106,7 @@ class Gamepad:
 
         # These are the most recently received gamepad positions.
         # They start at 0.0 (centered) until the first event arrives.
-        self._current_horizontal_position = 0.0
-        self._current_vertical_position = 0.0
+        self._stick_positions = {"left": [0.0, 0.0], "right": [0.0, 0.0]}
 
         # A lock keeps the background thread and the main program from
         # reading and writing these numbers at the exact same time.
@@ -173,8 +180,7 @@ class Gamepad:
             # Let go of everything, so a robot doesn't keep driving.
             with self._position_lock:
                 self._pressed_buttons.clear()
-                self._current_horizontal_position = 0.0
-                self._current_vertical_position = 0.0
+                self._stick_positions = {"left": [0.0, 0.0], "right": [0.0, 0.0]}
 
             while self._should_keep_running:
                 try:
@@ -198,29 +204,28 @@ class Gamepad:
                         self._pressed_buttons.discard(name)
                 continue
 
-            if event.type != ecodes.EV_ABS:
+            if event.type != ecodes.EV_ABS or event.code not in STICK_OF_AXIS:
                 continue
 
             normalized_value = event.value / LARGEST_RAW_GAMEPAD_VALUE
 
             with self._position_lock:
-                if event.code == ecodes.ABS_RX:
-                    self._current_horizontal_position = normalized_value
-                elif event.code == ecodes.ABS_RY:
-                    self._current_vertical_position = normalized_value
+                stick, which = STICK_OF_AXIS[event.code]
+                self._stick_positions[stick][which] = normalized_value
 
-    def get_joystick_position(self):
+    def get_joystick_position(self, stick="right"):
         """
-        Return the current gamepad position as a tuple of two
-        numbers: (horizontal_position, vertical_position).
+        Return a joystick's position as a tuple of two numbers:
+        (horizontal_position, vertical_position).
 
-        Both numbers range from -1.0 to 1.0, where 0.0 means centered.
+        stick is "right" (a layout's joystick unless it says otherwise)
+        or "left". Both numbers range from -1.0 to 1.0, where 0.0 means
+        centered: also while that joystick isn't on the screen.
         """
+        if stick not in ("left", "right"):
+            raise ValueError(f"stick must be 'left' or 'right', not {stick!r}")
         with self._position_lock:
-            return (
-                self._current_horizontal_position,
-                self._current_vertical_position,
-            )
+            return tuple(self._stick_positions[stick])
 
     def is_pressed(self, event_name):
         """

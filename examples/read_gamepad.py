@@ -17,6 +17,7 @@ gamepad = Gamepad()
 try:
     while True:
         # The joystick: each number is -1.0 to 1.0, and 0.0 in the middle. Up is negative.
+        # (The right one: a layout's joystick unless it says stick: left. The left one: get_joystick_position("left").)
         horizontal, vertical = gamepad.get_joystick_position()
 
         # The buttons held down right now, by the 'event' names in the layout file

@@ -35,17 +35,23 @@ page to see new files.
 | `examples/tank.yaml`     | up and down on the left and on the right | `LEFT_FORWARD`, `LEFT_BACKWARD`, `RIGHT_FORWARD`, `RIGHT_BACKWARD` |
 | `examples/arrows.yaml`   | up, down, left and right in a cross | `UP`, `DOWN`, `LEFT`, `RIGHT` |
 | `examples/joystick.yaml` | one joystick | read with `get_joystick_position()` |
+| `examples/two_sticks.yaml` | one joystick held upright, a left and a right one turned sideways | `get_joystick_position("right")`, `get_joystick_position("left")` |
 
 ```yaml
 title: Forward            # the browser tab's title
 controls:
-  - type: button          # button or joystick (at most one joystick)
+  - type: button          # button or joystick (at most two: stick: left and stick: right)
     event: LEFT_FORWARD   # buttons: the name your program sees, unique per layout
     icon: up              # buttons: an arrow, up/down/left/right (leave out to show the event name)
     x: 25                 # center, % of the screen's width
     y: 50                 # center, % of the screen's height
     size: 40              # % of the screen's shorter side
+    show: both            # or portrait / landscape: only when the phone is held that way
+    landscape: {x: 20}    # another x, y or size when held that way (also portrait:)
 ```
+
+A joystick's `stick` is `right` (the default) or `left`. Turning the phone lets go of everything and
+lays the controls out again.
 
 Several buttons can be held at once (one per finger). When the phone disconnects, every button
 is let go and the joystick centered. The server reads a layout when it's picked or the server starts:

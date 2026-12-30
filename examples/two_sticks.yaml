@@ -1,0 +1,13 @@
+# One joystick held upright (portrait), two when the phone is turned on
+# its side (landscape): the right one moves to the right half, and a left
+# one appears. Programs read them with get_joystick_position("right") and
+# get_joystick_position("left"); the left one reads (0, 0) while it isn't
+# on the screen.
+#   stick: left or right (right if left out), one joystick of each
+#   show: portrait or landscape, to have a control only when held that way
+#   portrait: / landscape: another x, y or size for when it's held that way
+# (What the other fields mean: forward.yaml.)
+title: Two sticks
+controls:
+  - {type: joystick, stick: right, x: 50, y: 55, size: 80, landscape: {x: 75, y: 55, size: 70}}
+  - {type: joystick, stick: left, show: landscape, x: 25, y: 55, size: 70}

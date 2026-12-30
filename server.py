@@ -55,6 +55,9 @@ VENDOR_ID = 0x1209
 PRODUCT_ID = 0x0001
 
 ARROWS = ("up", "down", "left", "right")
+# Each joystick's axes, by its 'stick': right is the one a layout has by default.
+STICK_AXES = {"left": (e.ABS_X, e.ABS_Y), "right": (e.ABS_RX, e.ABS_RY)}
+ORIENTATIONS = ("portrait", "landscape")
 MAX_BUTTONS = 40  # BTN_TRIGGER_HAPPY1 .. BTN_TRIGGER_HAPPY40
 
 
@@ -74,7 +77,7 @@ def load_layout(path):
         raise ValueError(f"{path}: needs a 'controls' list")
 
     events = set()
-    joysticks = 0
+    sticks = set()
     for number, control in enumerate(controls, 1):
         where = f"{path}: control {number}"
         if not isinstance(control, dict) or control.get("type") not in ("button", "joystick"):
@@ -82,8 +85,17 @@ def load_layout(path):
         for key in ("x", "y", "size"):
             if not isinstance(control.get(key), (int, float)):
                 raise ValueError(f"{where}: '{key}' must be a number")
+        if control.get("show", "both") not in ORIENTATIONS + ("both",):
+            raise ValueError(f"{where}: 'show' must be portrait, landscape or both")
+        for orientation in ORIENTATIONS:  # another x, y or size when the phone is held that way
+            moved = control.get(orientation, {})
+            if not isinstance(moved, dict) or any(k not in ("x", "y", "size") or not isinstance(v, (int, float)) for k, v in moved.items()):
+                raise ValueError(f"{where}: '{orientation}' may only give numbers for x, y and size")
         if control["type"] == "joystick":
-            joysticks += 1
+            stick = control.setdefault("stick", "right")
+            if stick not in STICK_AXES or stick in sticks:
+                raise ValueError(f"{where}: 'stick' must be left or right, one joystick each")
+            sticks.add(stick)
             continue
         event = control.get("event")
         if not isinstance(event, str) or not event or event in events:
@@ -93,8 +105,6 @@ def load_layout(path):
         control["code"] = e.BTN_TRIGGER_HAPPY1 + len(events)
         events.add(event)
 
-    if joysticks > 1:
-        raise ValueError(f"{path}: only one joystick is supported")
     if len(events) > MAX_BUTTONS:
         raise ValueError(f"{path}: at most {MAX_BUTTONS} buttons")
     return layout
@@ -106,9 +116,10 @@ def make_device(layout):
     codes = [c["code"] for c in layout["controls"] if c["type"] == "button"]
     if codes:
         capabilities[e.EV_KEY] = codes
-    if any(c["type"] == "joystick" for c in layout["controls"]):
-        axis = AbsInfo(value=0, min=-32768, max=32767, fuzz=0, flat=0, resolution=0)
-        capabilities[e.EV_ABS] = [(e.ABS_RX, axis), (e.ABS_RY, axis)]
+    axis = AbsInfo(value=0, min=-32768, max=32767, fuzz=0, flat=0, resolution=0)
+    axes = [(code, axis) for c in layout["controls"] if c["type"] == "joystick" for code in STICK_AXES[c["stick"]]]
+    if axes:
+        capabilities[e.EV_ABS] = axes
     return UInput(
         capabilities,
         name=DEVICE_NAME,
@@ -130,8 +141,8 @@ def center_joystick(device, layout):
         if control["type"] == "button":
             device.write(e.EV_KEY, control["code"], 0)
         else:
-            device.write(e.EV_ABS, e.ABS_RX, 0)
-            device.write(e.EV_ABS, e.ABS_RY, 0)
+            for code in STICK_AXES[control["stick"]]:
+                device.write(e.EV_ABS, code, 0)
     device.syn()
 
 
@@ -222,11 +233,12 @@ async def gamepad_server(layout_path, host, port):
                     if "event" in data:
                         code = next(c["code"] for c in layout["controls"] if c.get("event") == data["event"])
                         device.write(e.EV_KEY, code, int(bool(data["pressed"])))
-                    elif any(c["type"] == "joystick" for c in layout["controls"]):
+                    elif any(c["type"] == "joystick" and c["stick"] == data.get("stick", "right") for c in layout["controls"]):
                         # Up on the page is negative y, as on most game controllers
                         # (screen y grows downward), so it is written straight through.
-                        device.write(e.EV_ABS, e.ABS_RX, int(clamp(float(data["x"]), -1.0, 1.0) * STICK_MAX))
-                        device.write(e.EV_ABS, e.ABS_RY, int(clamp(float(data["y"]), -1.0, 1.0) * STICK_MAX))
+                        x_axis, y_axis = STICK_AXES[data.get("stick", "right")]
+                        device.write(e.EV_ABS, x_axis, int(clamp(float(data["x"]), -1.0, 1.0) * STICK_MAX))
+                        device.write(e.EV_ABS, y_axis, int(clamp(float(data["y"]), -1.0, 1.0) * STICK_MAX))
                     else:
                         continue
                 except (ValueError, TypeError, KeyError, StopIteration):

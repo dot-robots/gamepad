@@ -83,6 +83,8 @@
   .button.left svg { transform: rotate(-90deg); }
   .button.right svg { transform: rotate(90deg); }
 
+  [hidden] { display: none !important; } /* a control for the other way up (show: portrait/landscape) */
+
   .joystick {
     border-radius: 50%;
     border: 2px dashed color-mix(in srgb, var(--line) 35%, transparent);
@@ -229,15 +231,9 @@
 
 <div id="controls"></div>
 
-<div class="stick" id="stick">
-  <div class="base"></div>
-  <div class="knob" id="knob"></div>
-</div>
 
 <script>
   const controls = document.getElementById('controls');
-  const stick = document.getElementById('stick');
-  const knob = document.getElementById('knob');
   const dot = document.getElementById('dot');
   const statusText = document.getElementById('statusText');
   const picker = document.getElementById('layout');
@@ -247,7 +243,6 @@
   const MAX_RADIUS = 70; // px, matches .base half-width
   const ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 9h-6v9H9v-9H3z"/></svg>';
 
-  let pendingSend = null; // joystick moves, throttled via requestAnimationFrame
   let ws = null;
   let shownLayout = ''; // the layout on the page, as JSON
   let currentFile = '';
@@ -336,31 +331,25 @@
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
   }
 
-  function sendStick(x, y) {
-    if (pendingSend) return;
-    pendingSend = requestAnimationFrame(() => {
-      pendingSend = null;
-      sendNow({ x, y });
-    });
+  // Joystick moves, throttled to one per frame for each stick. On release the zero is sent at once,
+  // dropping a queued move, which would otherwise arrive after it and leave the stick held.
+  const pendingSends = {};
+  function sendStick(stick, x, y, now = false) {
+    cancelAnimationFrame(pendingSends[stick]);
+    if (now) return sendNow({ x, y, stick });
+    pendingSends[stick] = requestAnimationFrame(() => sendNow({ x, y, stick }));
   }
 
-  // Bypasses the requestAnimationFrame throttle above. Used on release,
-  // where a frame from the last drag movement may already be queued —
-  // without this, that queued frame would still hold the last dragged
-  // position, and this zero would get silently skipped by sendStick()'s
-  // "already pending" guard.
-  function sendStickImmediate(x, y) {
-    if (pendingSend) {
-      cancelAnimationFrame(pendingSend);
-      pendingSend = null;
-    }
-    sendNow({ x, y });
-  }
-
+  // A control's place: its x, y and size, or those under `portrait:` or `landscape:` for the way the
+  // phone is held now. With `show: portrait` or `show: landscape` it's only there when held that way.
+  const landscape = matchMedia('(orientation: landscape)');
   function place(el, c) {
-    el.style.left = `${c.x}%`;
-    el.style.top = `${c.y}%`;
-    el.style.width = el.style.height = `${c.size}vmin`;
+    const now = landscape.matches ? 'landscape' : 'portrait';
+    const p = { ...c, ...c[now] };
+    el.hidden = (c.show || 'both') !== 'both' && c.show !== now;
+    el.style.left = `${p.x}%`;
+    el.style.top = `${p.y}%`;
+    el.style.width = el.style.height = `${p.size}vmin`;
     controls.appendChild(el);
   }
 
@@ -393,6 +382,11 @@
     const el = document.createElement('div');
     el.className = 'joystick';
     place(el, c);
+    const stick = document.createElement('div'); // the stick that appears under the finger
+    stick.className = 'stick';
+    stick.innerHTML = '<div class="base"></div><div class="knob"></div>';
+    const knob = stick.lastChild;
+    controls.appendChild(stick);
 
     let origin = null;     // {x, y} where the touch began
     let activePointerId = null;
@@ -401,11 +395,11 @@
       stick.classList.remove('active');
       origin = null;
       activePointerId = null;
-      sendStickImmediate(0, 0);
+      sendStick(c.stick, 0, 0, true);
     }
 
     el.addEventListener('pointerdown', (ev) => {
-      if (activePointerId !== null) return; // single touch only
+      if (activePointerId !== null) return; // one finger per joystick
       activePointerId = ev.pointerId;
       origin = { x: ev.clientX, y: ev.clientY };
       el.setPointerCapture(ev.pointerId);
@@ -422,7 +416,7 @@
       const dist = Math.hypot(dx, dy);
       const scale = dist > MAX_RADIUS ? MAX_RADIUS / dist : 1;
       knob.style.transform = `translate(${dx * scale}px, ${dy * scale}px)`;
-      sendStick(dx * scale / MAX_RADIUS, dy * scale / MAX_RADIUS);
+      sendStick(c.stick, dx * scale / MAX_RADIUS, dy * scale / MAX_RADIUS);
     });
 
     el.addEventListener('lostpointercapture', (ev) => {
@@ -431,9 +425,9 @@
     releaseAll.push(() => { if (activePointerId !== null) reset(); });
   }
 
-  function draw(layout) {
+  function draw(layout, again = false) {
     const text = JSON.stringify(layout);
-    if (text === shownLayout) return; // only reconnected: keep what's held
+    if (text === shownLayout && !again) return; // only reconnected: keep what's held
     shownLayout = text;
     releaseAll.splice(0).forEach((release) => release());
     controls.replaceChildren();
@@ -442,6 +436,9 @@
   }
 
   connect();
+
+  // Turned: let go of everything and lay the controls out for the new way up
+  landscape.addEventListener('change', () => { if (shownLayout) draw(JSON.parse(shownLayout), true); });
 
   window.addEventListener('blur', () => releaseAll.forEach((release) => release()));
 </script>
