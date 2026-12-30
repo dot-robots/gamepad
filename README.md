@@ -68,8 +68,9 @@ gamepad.get_pressed_buttons()        # e.g. {"LEFT_FORWARD", "RIGHT_FORWARD"}
 gamepad.get_joystick_position()      # (horizontal, vertical), each -1.0 to 1.0
 ```
 
-The page says **connected** only while a program has a `Gamepad()`: it tells the server so every second
-(until `close()`), and the page goes back to "waiting for a program" 3 seconds after it stops.
+The page says **connected** only while a program is reading the gamepad: one with a `Gamepad()` (until `close()`), or
+one of the same user's that opens the input device itself, such as a ROS node. It goes back to "waiting for a program"
+about 3 seconds after that stops.
 
 `Gamepad()` asks the server (`http://127.0.0.1:8085`, or `Gamepad("http://...")`) for the layout,
 to know which button is which: on the device they are keys `BTN_TRIGGER_HAPPY1`, `2`, ... in layout

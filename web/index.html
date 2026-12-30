@@ -250,7 +250,7 @@
   let saving = false; // the settings wait for the robot's answer
   const releaseAll = []; // one function per control, run when the page loses focus
 
-  // "connected" only while a program has made a Gamepad() (dot_gamepad), not just this page and the robot
+  // "connected" only while a program on the robot reads the gamepad (server.py checks), not just this page
   function showProgram(on) {
     dot.classList.toggle('connected', on);
     statusText.textContent = on ? 'connected' : 'waiting for a program';

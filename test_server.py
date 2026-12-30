@@ -3,9 +3,12 @@
 import asyncio
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 
 from evdev import ecodes as e
 from websockets.asyncio.client import connect
@@ -17,6 +20,7 @@ class FakeDevice:
     def __init__(self, layout):
         self.writes = []
         self.closed = False
+        self.device = SimpleNamespace(path=device_file.name)
         devices.append(self)
 
     def close(self):
@@ -30,6 +34,7 @@ class FakeDevice:
 
 
 devices = []
+device_file = tempfile.NamedTemporaryFile()  # stands in for /dev/input/event..
 server.make_device = FakeDevice
 
 for path in Path("examples").glob("*.yaml"):
@@ -154,6 +159,20 @@ async def check_switching():
         assert server.starting_layout(layouts / "joystick.yaml") == server.HERE / "examples" / "joystick.yaml"
 
 
+async def check_program_without_hello():
+    """A program that opens the device itself, without dot_gamepad, counts too: until it ends."""
+    async with server.gamepad_server("examples/joystick.yaml", "127.0.0.1", 0) as running:
+        async with connect(f"ws://127.0.0.1:{running.sockets[0].getsockname()[1]}/ws") as ws:
+            assert json.loads(await ws.recv())["program"] is False
+            reader = subprocess.Popen([sys.executable, "-c", f"f = open({device_file.name!r}); input()"], stdin=subprocess.PIPE)
+            try:
+                assert json.loads(await asyncio.wait_for(ws.recv(), 5)) == {"program": True}
+            finally:
+                reader.communicate(b"\n")
+            assert json.loads(await asyncio.wait_for(ws.recv(), 6)) == {"program": False}
+
+
+asyncio.run(check_program_without_hello())
 assert server.short(server.full("gamepad/x/")) == server.short(server.full("~/gamepad/x")) == "~/gamepad/x"
 asyncio.run(check_switching())
 print("ok")

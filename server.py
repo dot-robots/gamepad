@@ -176,13 +176,17 @@ async def gamepad_server(layout_path, host, port):
         folders = check_folders(typed)
         save_settings(folders=folders)
 
-    program_seen = -PROGRAM_GONE  # the loop's clock when a Gamepad() last said hello
+    program_seen = -PROGRAM_GONE  # the loop's clock when a Gamepad() last said hello, or a program had the device open
     program = False  # whether the pages show "connected"
 
     async def watch_program():
-        nonlocal program
+        nonlocal program, program_seen
+        clock = asyncio.get_running_loop().time
         while True:
-            now = asyncio.get_running_loop().time() - program_seen < PROGRAM_GONE
+            # Programs that read the device themselves, such as a ROS node, say no hello
+            if server.connections and clock() - program_seen >= 1 and await asyncio.to_thread(being_read, device):
+                program_seen = clock()
+            now = clock() - program_seen < PROGRAM_GONE
             if now != program:
                 program = now
                 broadcast(server.connections, json.dumps({"program": program}))
@@ -262,7 +266,21 @@ async def gamepad_server(layout_path, host, port):
         device.close()
 
 
-PROGRAM_GONE = 3  # seconds without a hello before the page stops showing "connected"
+PROGRAM_GONE = 3  # seconds without a program before the page stops showing "connected"
+
+
+def being_read(device):
+    """Whether another program has the virtual device open: one of this user's, others' can't be seen."""
+    path = getattr(device.device, "path", None)  # None if evdev couldn't find its own device
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        if path is None or int(pid) == os.getpid():
+            continue
+        try:
+            if any(os.readlink(fd.path) == path for fd in os.scandir(f"/proc/{pid}/fd")):
+                return True
+        except OSError:
+            pass  # another user's program, or it just ended
+    return False
 
 
 def full(text):
